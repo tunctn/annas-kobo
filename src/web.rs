@@ -29,57 +29,94 @@ enum SearchEntry {
 /// Anna's first (unless configured otherwise); LibGen when Anna's search
 /// pages sit behind the DDoS-Guard browser check, which a device without a
 /// JavaScript client cannot pass. Downloads always go through Anna's API.
-pub fn run_search(cfg: &Config, resolver: &Resolver, q: &str, ext: &str) -> Result<SearchOutcome, String> {
+pub fn run_search(
+    cfg: &Config,
+    resolver: &Resolver,
+    q: &str,
+    ext: &str,
+) -> Result<SearchOutcome, String> {
     let max = cfg.max_results.max(1);
     let mut note = String::new();
+
     if cfg.search_source != "libgen" {
-        match resolver.annas_blocked_for() {
-            Some(mins) if cfg.search_source != "annas" => {
-                note = format!(
-                    "Anna's Archive search is behind a browser check (seen {mins} min ago), so these come from LibGen. Same files, same md5s."
-                );
-            }
-            _ => {
-                let host = resolver.annas_host(cfg);
+        let cooldown = cfg.search_source == "auto"
+            && resolver.annas_blocked_for().is_some();
+
+        if cooldown {
+            note = "Anna's Archive temporarily unavailable.".into();
+        } else {
+            let hosts = resolver.annas_candidates(cfg);
+            let mut errors = Vec::new();
+            let mut all_blocked = !hosts.is_empty();
+
+            for host in hosts {
                 match annas::search(&host, q, ext, max) {
                     Ok(books) => {
-                        return Ok(SearchOutcome { books, source: format!("Anna's Archive ({host})"), note });
+                        resolver.set_annas_search(&host);
+
+                        return Ok(SearchOutcome {
+                            books,
+                            source: format!("Anna's Archive ({host})"),
+                            note,
+                        });
                     }
-                    Err(SearchError::Blocked(h)) => {
-                        resolver.mark_annas_blocked();
-                        if cfg.search_source == "annas" {
-                            return Err(format!(
-                                "{h} shows a browser check on search pages; switch Search source to auto or LibGen in Settings"
-                            ));
+
+                    Err(e) => {
+                        if !matches!(&e, SearchError::Blocked(_)) {
+                            all_blocked = false;
                         }
-                        note = format!("{h} needs a browser check for its search pages right now, so these come from LibGen. Same files, same md5s.");
-                    }
-                    Err(SearchError::Failed(e)) => {
-                        resolver.forget_annas();
-                        if cfg.search_source == "annas" {
-                            return Err(e);
-                        }
-                        note = format!("Anna's Archive search failed ({e}); showing LibGen results.");
+
+                        log::warn!("annas {host}: {e}");
+                        errors.push(format!("{host}: {e}"));
                     }
                 }
             }
+
+            resolver.forget_annas();
+
+            if all_blocked {
+                resolver.mark_annas_blocked();
+            }
+
+            note = format!(
+                "Anna's Archive search failed: {}",
+                errors.join("; ")
+            );
+
+            if cfg.search_source == "annas" {
+                return Err(note);
+            }
         }
     }
-    let mut last = String::from("no LibGen mirror reachable");
-    for host in resolver.libgen_candidates(cfg).into_iter().take(4) {
+
+    let mut errors = Vec::new();
+
+    for host in resolver.libgen_candidates(cfg) {
         match libgen::search(&host, q, ext, max) {
             Ok(books) => {
                 resolver.set_libgen(&host);
-                return Ok(SearchOutcome { books, source: format!("LibGen ({host})"), note });
+
+                return Ok(SearchOutcome {
+                    books,
+                    source: format!("LibGen ({host})"),
+                    note,
+                });
             }
+
             Err(e) => {
                 log::warn!("libgen {host}: {e}");
-                last = format!("{host}: {e}");
+                errors.push(format!("{host}: {e}"));
             }
         }
     }
+
     resolver.forget_libgen();
-    Err(if note.is_empty() { last } else { format!("{note} LibGen failed too: {last}") })
+
+    Err(format!(
+        "{} All LibGen mirrors failed: {}",
+        note,
+        errors.join("; ")
+    ))
 }
 
 struct App {
@@ -306,8 +343,8 @@ impl App {
                 let old_lg = cfg.libgen_url.clone();
                 let get = |k: &str| f.get(k).map(|s| s.trim().to_string()).unwrap_or_default();
                 cfg.secret_key = get("secret_key");
-                cfg.base_url = config::normalize_host(&get("base_url"));
-                cfg.libgen_url = config::normalize_host(&get("libgen_url"));
+                cfg.base_url = config::parse_hosts(&get("base_url")).join(", ");
+                cfg.libgen_url = config::parse_hosts(&get("libgen_url")).join(", ");
                 let src = get("search_source");
                 cfg.search_source = if ["auto", "annas", "libgen"].contains(&src.as_str()) { src } else { "auto".into() };
                 let dir = get("download_dir");

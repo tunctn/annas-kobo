@@ -77,6 +77,11 @@ pub fn search(host: &str, q: &str, ext: &str, max: usize) -> Result<Vec<Book>, S
     if page.status != 200 {
         return Err(SearchError::Failed(format!("{host} answered HTTP {}", page.status)));
     }
+    if page.body.to_ascii_lowercase().contains("welcome to nginx") {
+        return Err(SearchError::Failed(format!(
+            "{host} returned an nginx placeholder page"
+        )));
+    }
     let mut books = parse_search(&page.body);
     books.truncate(max);
     Ok(books)

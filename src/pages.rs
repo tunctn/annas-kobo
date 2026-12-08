@@ -303,14 +303,14 @@ pub fn settings(cfg: &Config, saved: bool, active: usize, data_dir: &str) -> Str
          <label>Anna's Archive secret key</label>\
          <input type=\"text\" name=\"secret_key\" value=\"{}\" placeholder=\"from annas-archive.gl/account\">\
          <div class=\"muted\">Optional. A membership key enables Anna's fast servers; without one, books come from LibGen's free servers (same files).</div>\
-         <label>Anna's Archive mirror (blank = auto from open-slum.org)</label>\
+         <label>Anna's Archive mirrors (comma-separated, blank = auto)</label>\
          <input type=\"text\" name=\"base_url\" value=\"{}\" placeholder=\"annas-archive.gl\">\
          <label>Search source</label>\
          <select name=\"search_source\">\
            <option value=\"auto\"{}>Anna's Archive, LibGen if Anna's needs a browser check</option>\
            <option value=\"annas\"{}>Anna's Archive only</option>\
            <option value=\"libgen\"{}>LibGen only</option></select>\
-         <label>LibGen mirror (blank = auto)</label>\
+         <label>LibGen mirrors (comma-separated, blank = auto)</label>\
          <input type=\"text\" name=\"libgen_url\" value=\"{}\" placeholder=\"libgen.li\">\
          <label>After download</label>\
          <select name=\"deliver\">\

@@ -85,3 +85,49 @@ pub fn normalize_host(raw: &str) -> String {
     let v = v.strip_prefix("https://").or_else(|| v.strip_prefix("http://")).unwrap_or(v);
     v.trim_end_matches('/').to_string()
 }
+
+pub fn parse_hosts(raw: &str) -> Vec<String> {
+    let mut hosts = Vec::new();
+
+    for item in raw.split(',') {
+        let host = normalize_host(item).to_ascii_lowercase();
+
+        if host.is_empty()
+            || !host.chars().all(|c|
+                c.is_ascii_alphanumeric() || c == '.' || c == '-'
+            )
+        {
+            continue;
+        }
+
+        if !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+
+    hosts
+}
+
+#[cfg(test)]
+mod mirror_tests {
+    use super::*;
+
+    #[test]
+    fn parses_multiple_hosts() {
+        assert_eq!(
+            parse_hosts(
+                "https://one.example.org/, two.example.org, one.example.org"
+            ),
+            vec![
+                "one.example.org".to_string(),
+                "two.example.org".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_hosts() {
+        assert!(parse_hosts("").is_empty());
+        assert!(parse_hosts("example.org/path").is_empty());
+    }
+}
