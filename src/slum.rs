@@ -1,7 +1,7 @@
 //! Mirror discovery from the Shadow Library Uptime Monitor (open-slum.org)
 //! and a small cache of the mirror actually in use.
 
-use crate::config::{normalize_host, Config};
+use crate::config::{normalize_host, parse_hosts, Config};
 use crate::net;
 use scraper::{Html, Selector};
 use std::sync::Mutex;
@@ -127,6 +127,7 @@ struct State {
     slum: Option<(Instant, Slum)>,
     annas: Option<Cached>,
     libgen: Option<Cached>,
+    annas_search: Option<Cached>,
     /// When Anna's search last answered with the browser check.
     annas_blocked: Option<Instant>,
 }
@@ -184,8 +185,8 @@ impl Resolver {
     /// Host for Anna's Archive. Config override wins; otherwise the best
     /// mirror listed on SLUM that answers the JSON API, cached for a while.
     pub fn annas_host(&self, cfg: &Config) -> String {
-        if !cfg.base_url.trim().is_empty() {
-            return normalize_host(&cfg.base_url);
+        if let Some(host) = parse_hosts(&cfg.base_url).into_iter().next() {
+            return host;
         }
         if let Some(c) = &self.st.lock().unwrap().annas {
             if c.at.elapsed() < TTL {
@@ -205,8 +206,8 @@ impl Resolver {
     }
 
     pub fn libgen_host(&self, cfg: &Config) -> String {
-        if !cfg.libgen_url.trim().is_empty() {
-            return normalize_host(&cfg.libgen_url);
+        if let Some(host) = parse_hosts(&cfg.libgen_url).into_iter().next() {
+            return host;
         }
         if let Some(c) = &self.st.lock().unwrap().libgen {
             if c.at.elapsed() < TTL {
@@ -228,22 +229,44 @@ impl Resolver {
     /// Ranked LibGen hosts to try in turn: the override or cached choice
     /// first, then everything SLUM lists, then the built-in defaults.
     pub fn libgen_candidates(&self, cfg: &Config) -> Vec<String> {
-        let mut out = Vec::new();
-        if !cfg.libgen_url.trim().is_empty() {
-            out.push(normalize_host(&cfg.libgen_url));
-        }
-        if let Some(c) = &self.st.lock().unwrap().libgen {
-            if !out.contains(&c.host) {
-                out.push(c.host.clone());
-            }
-        }
+        let cached = self.st.lock().unwrap()
+            .libgen.as_ref()
+            .filter(|c| c.at.elapsed() < TTL)
+            .map(|c| c.host.clone());
+    
         let slum = self.slum();
-        for h in Self::candidates(&slum.libgen, DEFAULT_LIBGEN, "") {
-            if !out.contains(&h) {
-                out.push(h);
-            }
-        }
-        out
+    
+        Self::merge_hosts(
+            cached,
+            &cfg.libgen_url,
+            Self::candidates(&slum.libgen, DEFAULT_LIBGEN, ""),
+        )
+    }
+
+    pub fn annas_candidates(&self, cfg: &Config) -> Vec<String> {
+        let cached = self.st.lock().unwrap()
+            .annas_search.as_ref()
+            .filter(|c| c.at.elapsed() < TTL)
+            .map(|c| c.host.clone());
+
+        let slum = self.slum();
+
+        Self::merge_hosts(
+            cached,
+            &cfg.base_url,
+            Self::candidates(&slum.annas, DEFAULT_ANNAS, "software."),
+        )
+    }
+
+    pub fn set_annas_search(&self, host: &str) {
+        let mut st = self.st.lock().unwrap();
+
+        st.annas_search = Some(Cached {
+            host: host.to_string(),
+            at: Instant::now(),
+        });
+
+        st.annas_blocked = None;
     }
 
     /// Fetches the mirror list ahead of the first search.
@@ -270,7 +293,11 @@ impl Resolver {
 
     /// Forget the chosen Anna's mirror so the next call probes again.
     pub fn forget_annas(&self) {
-        self.st.lock().unwrap().annas = None;
+        let mut st = self.st.lock().unwrap();
+    
+        st.annas = None;
+        st.annas_search = None;
+        st.annas_blocked = None;
     }
 
     pub fn forget_libgen(&self) {
@@ -284,6 +311,26 @@ impl Resolver {
             st.annas.as_ref().map(|c| c.host.clone()),
             st.libgen.as_ref().map(|c| c.host.clone()),
         )
+    }
+
+    fn merge_hosts(
+        cached: Option<String>,
+        manual: &str,
+        discovered: Vec<String>,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+
+        for host in cached
+            .into_iter()
+            .chain(parse_hosts(manual))
+            .chain(discovered)
+        {
+            if !out.contains(&host) {
+                out.push(host);
+            }
+        }
+
+        out
     }
 }
 
